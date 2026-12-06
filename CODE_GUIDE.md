@@ -1,135 +1,96 @@
-# SalahNow Code Guide
+# How the SalahNow Code Works
 
-This guide explains how the SalahNow code works: what each part does, how the parts connect, and where the security controls are. Every source file also has comments at the top and on its important functions.
+This explains how my code is set up, what each part does, and how everything connects. Every file also has comments at the top and on the important functions.
 
-## 1. The big picture
+## The basic idea
 
-SalahNow is a React Native app built with Expo and TypeScript. The code is split into four layers, and each one only talks to the layer next to it:
+I split the app into 4 parts so each one has its own job:
 
 ```
-Screens (what the user sees)
-   |  read data, call actions
+Screens (what you see)
+   |
    v
-useSalahNow hook (app state and rules)
-   |                     |
-   v                     v
-Logic (pure functions)   Services (phone APIs)
-prayer times, streaks,   storage, notifications,
-notification plans,      location
-validation
+useSalahNow (the brain of the app)
+   |              |
+   v              v
+Logic          Services
+(the math      (the parts that
+and rules)     talk to the phone)
 ```
 
-- **Screens** only draw things and call functions. They never touch storage or the phone directly.
-- **The hook** (`src/hooks/useSalahNow.ts`) holds all the state and decides what happens when the user does something.
-- **Logic** files are pure functions, which means they don't use any phone features. That's why they can be tested on a computer without a phone.
-- **Services** are the only files that talk to the phone (storage, notifications, GPS).
+- **Screens** just show stuff and react when you tap buttons. They don't save anything themselves.
+- **useSalahNow** keeps track of everything and decides what happens when you do something.
+- **Logic** is all the math and rules, like prayer times and streaks. These don't use the phone at all, which is why I can test them on my laptop.
+- **Services** are the only files that talk to the phone, for saving data, notifications, and location.
 
-I set it up this way so that the rules of the app (like "you can't log a prayer before it starts") live in one place and can be tested, instead of being spread across screens.
+I set it up this way so all the rules are in one place, like "you can't log a prayer before it starts," instead of being spread out over a bunch of screens.
 
-## 2. Where everything is
+## Where to find each feature
 
-| Feature | Requirement | Main files |
+| Feature | Requirement | Where it is |
 |---|---|---|
-| First-time setup | FR-2 | `screens/OnboardingScreen.tsx`, `finishOnboarding` in `hooks/useSalahNow.ts` |
-| Prayer times and countdown | FR-3 | `logic/prayerTimes.ts`, `screens/HomeScreen.tsx` |
-| Reminders before prayer | FR-4 | `logic/notificationPlan.ts`, `services/notifications.ts` |
-| Turn reminders on or off per prayer | FR-5 | `screens/SettingsScreen.tsx`, `logic/notificationPlan.ts` |
-| Check-ins after prayer | FR-6 | `logic/notificationPlan.ts`, `services/notifications.ts` |
-| Logging prayers (screen and notification) | FR-7 | `writeLog` and `logPrayer` in `hooks/useSalahNow.ts` |
-| Daily goal | FR-8 | `screens/SettingsScreen.tsx`, `logic/streaks.ts` |
-| History and streaks | FR-9 | `screens/HistoryScreen.tsx`, `logic/streaks.ts` |
-| Welcome back message | (from proposal) | `shouldShowWelcomeBack` in `logic/streaks.ts` |
-| Settings update right away | FR-10 | `updateSettings` in `hooks/useSalahNow.ts` |
-| Delete all my data | FR-11 | `deleteAllData` in `services/storage.ts`, `deleteEverything` in the hook |
+| Setup screen | FR-2 | screens/OnboardingScreen.tsx |
+| Prayer times and countdown | FR-3 | logic/prayerTimes.ts, screens/HomeScreen.tsx |
+| Reminders | FR-4 | logic/notificationPlan.ts, services/notifications.ts |
+| Turning reminders on and off | FR-5 | screens/SettingsScreen.tsx |
+| Check-ins | FR-6 | logic/notificationPlan.ts, services/notifications.ts |
+| Logging prayers | FR-7 | hooks/useSalahNow.ts |
+| Daily goal | FR-8 | screens/SettingsScreen.tsx, logic/streaks.ts |
+| History and streaks | FR-9 | screens/HistoryScreen.tsx, logic/streaks.ts |
+| Settings updating right away | FR-10 | hooks/useSalahNow.ts |
+| Delete all my data | FR-11 | services/storage.ts, screens/SettingsScreen.tsx |
 
-## 3. Each part explained
+## What each file does
 
-### App.tsx
-The entry point. It shows a loading spinner until saved settings load, then shows onboarding if the user hasn't set up yet, and otherwise shows the three tabs. It wraps everything in an `ErrorBoundary` so a crash in a screen shows a "Something went wrong" message instead of a blank app.
+**App.tsx** is where the app starts. It shows a loading circle until your settings load, then shows the setup screen if you're new, or the Home, History, and Settings tabs if you're not. It's also wrapped in an error screen, so if something crashes you get a "Something went wrong" message instead of a blank app.
 
-### hooks/useSalahNow.ts
-The center of the app. Its main jobs:
+**hooks/useSalahNow.ts** is the brain. When the app opens, it loads your settings, gets your location, and sets up notifications. It updates the clock every second for the countdown, and when the date changes at midnight it switches to the new day on its own. Anytime you change a setting or log a prayer, it reschedules your reminders. Every prayer log goes through one function called writeLog, whether you tap a button on Home or on a notification. That way they both follow the same rules.
 
-- **Startup:** loads settings, gets the location, asks for notification permission, and registers the check-in buttons.
-- **Clock:** updates `now` every second for the countdown. When the date changes at midnight, logs reload, so the app moves to the new day on its own.
-- **Prayer times:** recalculated only when the day, location, or method changes (using `useMemo`), not every second.
-- **Notification sync:** whenever settings, location, or logs change, it cancels and rebuilds the reminder schedule.
-- **`writeLog`:** the one function that saves a prayer. Both the Home buttons and the notification buttons use it. It checks that the prayer has started, reads the newest saved copy first so two taps can't overwrite each other, saves that day's goal with the log, and then saves.
-- **`safely`:** wraps every action that could fail. If something goes wrong, the user sees a message like "Could not save that prayer. Try again." instead of the app crashing.
+**logic/prayerTimes.ts** figures out the prayer times using a library called adhan. It uses the date, your location, and your calculation method. Each method uses a different sun angle for Fajr and Isha, which is why switching methods only changes those two times. This file also has hasStarted, which is what stops you from logging a prayer before it starts.
 
-### logic/prayerTimes.ts
-Uses the adhan-js library to calculate prayer times from the date, the coordinates, and the calculation method. Each method (ISNA, Muslim World League, etc.) uses a different sun angle for Fajr and Isha, which is why switching methods changes those two times but not Dhuhr or Maghrib. Hanafi Asr is calculated with a longer shadow length, so it comes later. `hasStarted` is what blocks logging a prayer early.
+**logic/notificationPlan.ts** decides which notifications to send and when. For every prayer you haven't logged yet, it makes a reminder before the prayer and a check-in after it. Only the check-ins get Prayed and Missed buttons, since you can't log a prayer that hasn't started. iPhones only let an app have 64 scheduled notifications at a time, so the app only plans 2 days ahead (20 notifications max) and redoes the plan every time something changes. It also makes sure a check-in always comes at least 5 minutes before the next prayer, since in winter Maghrib and Isha can be really close together.
 
-### logic/notificationPlan.ts
-Decides which notifications to schedule. For each enabled prayer that hasn't been logged yet, it makes:
-1. a **reminder** a few minutes before the prayer (no buttons, since you can't log a prayer that hasn't started)
-2. a **check-in** after the prayer starts, with Prayed / Missed buttons
+**logic/streaks.ts** counts your streak, which is how many days in a row you hit your goal. If you haven't hit your goal yet today, it starts counting from yesterday so your streak doesn't look broken in the middle of the day. Each day saves the goal you had that day, so changing your goal later doesn't change your old days. This file also decides when to show the welcome back message, which shows after 3 or more days of not logging.
 
-**Important decision:** iPhones only allow 64 scheduled notifications per app. So instead of scheduling weeks ahead, the app only plans 2 days at a time (20 notifications at most) and rebuilds the plan every time something changes. A check-in is also capped so it always comes at least 5 minutes before the next prayer, because in winter the gap between Maghrib and Isha can be shorter than the check-in delay.
+**logic/validation.ts** checks everything before the app uses it. There's more about this in the security section.
 
-### logic/streaks.ts
-- `currentStreak` counts days in a row where the goal was met. If today isn't done yet, it starts counting from yesterday, so the streak doesn't look broken in the middle of the day.
-- Each day's log saves the goal the user had that day, so changing the goal later doesn't change whether past days counted.
-- `shouldShowWelcomeBack` shows the message after 3+ days without logging. When the user closes it, the time is saved, so it stays closed for that break but can come back after a future break.
+**services/storage.ts** saves your settings and logs on the phone using AsyncStorage. Your settings are saved under "settings," and each day gets saved as something like "log-2026-12-6." The delete function only removes SalahNow's own data.
 
-### logic/validation.ts
-Cleans every value before the app uses it. See the security section below.
+**services/notifications.ts** schedules the notifications and handles the buttons on check-ins. When you tap Prayed or Missed, it reads which day and prayer it was for, makes sure that info is real, and then logs it. If the app was completely closed when you tapped the button, it still picks it up when the app opens.
 
-### services/storage.ts
-Saves data on the phone with AsyncStorage, a simple key-value store. The keys are `settings` and one `log-YYYY-M-D` per day. `deleteAllData` removes only SalahNow's own keys.
+**services/location.ts** gets your location from GPS or from a city you type in. It rounds the location right away. If you don't allow location, the app uses Minneapolis as a backup so it still shows prayer times.
 
-### services/notifications.ts
-Schedules the notifications from the plan and handles button taps on check-ins. When the user taps **Prayed** or **Missed** on a check-in, `parseCheckInResponse` reads which day and prayer it was for, checks that the data is valid, and the hook logs it. If the app was fully closed when the button was tapped, `getLaunchCheckInAnswer` picks up that tap when the app opens, so it still gets logged.
+**screens/** has the 4 screens. That's the setup screen, Home (times, countdown, buttons, streak), History (your last 14 days), and Settings (all your options plus the delete button).
 
-### services/location.ts
-Gets the location from GPS or from a typed city. Coordinates are rounded right away. If GPS is denied, the app uses a default city so it still shows prayer times.
+## How data moves through the app
 
-### screens/
-- **OnboardingScreen:** first-time setup (location, method, goal, privacy note)
-- **HomeScreen:** today's times, countdown, Prayed/Missed buttons, progress, streak, welcome back message
-- **HistoryScreen:** last 14 days with colored dots and the streak
-- **SettingsScreen:** all settings, test notification, privacy info, delete all my data (asks for confirmation first)
+**When you log a prayer on Home:** the screen calls logPrayer, writeLog checks that the prayer already started and then saves it, Home and History update with the new log, and the app reschedules your notifications so that prayer's check-in goes away.
 
-## 4. How data flows
+**When you tap a button on a check-in:** the phone opens the app and passes the tap along, the app checks that the info is real, it makes sure it's for today or yesterday (a late Isha check-in can come after midnight), and then writeLog saves it just like above.
 
-**When the user logs a prayer on Home:**
-1. `HomeScreen` calls `logPrayer`
-2. `writeLog` checks the prayer has started, then saves it with `saveLogByKey`
-3. The `logs` state updates, so Home, History, and the streak update
-4. The notification sync rebuilds the schedule, which drops that prayer's check-in
+**When you change a setting:** Settings sends the change, it gets checked and saved, and then the prayer times and notifications update.
 
-**When the user taps a button on a check-in notification:**
-1. The phone opens the app and sends the tap to `onCheckInAnswer` (or `getLaunchCheckInAnswer` if the app was closed)
-2. `parseCheckInResponse` checks the data and turns it into a day, prayer, and status
-3. The hook only accepts today or yesterday (a late Isha check-in can land after midnight)
-4. `writeLog` saves it the same way as above
+## Security and privacy
 
-**When the user changes a setting:**
-1. `SettingsScreen` calls `updateSettings`
-2. The settings are cleaned by `sanitizeSettings` and saved
-3. Prayer times recalculate and the notification schedule rebuilds
-
-## 5. Security and privacy controls
-
-| Control | How it's done | Where |
+| What | How I did it | Where |
 |---|---|---|
-| No secrets in the code | The app has no server or outside API, so there are no keys. The code was scanned for keys, tokens, and passwords. | whole project |
-| Data protection | Everything is saved only on the phone. Nothing is sent to a server. | `services/storage.ts` |
-| Location privacy | "While using the app" permission only. Coordinates are rounded to about 1 km before being used or saved. | `services/location.ts`, `roundCoord` in `validation.ts` |
-| Input validation | Typed cities only allow letters and basic punctuation, 2 to 60 characters. Text boxes also cap input at 60 characters. | `sanitizeCity` in `validation.ts`, screens |
-| Validating stored data | Settings and logs are cleaned every time they load. Out-of-range numbers are clamped, unknown values are replaced with defaults, and corrupted JSON is ignored. | `sanitizeSettings`, `sanitizeDayLog`, `safeParse` |
-| Validating notification data | Check-in data is checked (real day key, real prayer name, real button) before anything is logged. Only today or yesterday can be logged this way. | `parseCheckInResponse`, `handleCheckInAnswer` |
-| Safe storage writes | Logs can only be saved under real `log-` keys, so a bad key can't overwrite settings. | `saveLogByKey` |
-| Business rule enforcement | A prayer can't be logged before it starts, even from a notification. | `writeLog` |
-| Error handling | Failed actions show a friendly banner. Unexpected crashes are caught by an error boundary. | `safely` in the hook, `ErrorBanner`, `ErrorBoundary` |
-| User control of data | Delete all my data removes all of SalahNow's saved data and cancels every notification, after a confirmation. | `deleteAllData`, `deleteEverything`, `SettingsScreen` |
-| Dependencies | All libraries are well-known Expo or open source packages. `npm audit` shows 3 moderate warnings in `minimatch`, which is only used by Expo's build tools on the computer and isn't part of the app on the phone. | `package.json` |
+| No secrets | There's no server or outside API, so there are no keys or passwords. I searched the code to make sure. | whole project |
+| Data stays on the phone | Nothing gets sent to a server | services/storage.ts |
+| Location privacy | Only asks for location while the app is open, and rounds it to about 1 km | services/location.ts |
+| Checking what you type | City names can only have letters and basic punctuation, 2 to 60 characters | logic/validation.ts |
+| Checking saved data | If saved data is broken or out of range, the app uses a safe default instead of crashing | logic/validation.ts, services/storage.ts |
+| Checking notification buttons | Only logs a real prayer for today or yesterday | services/notifications.ts, hooks/useSalahNow.ts |
+| Safe saving | Logs can only be saved under real "log-" names, so they can't overwrite settings | services/storage.ts |
+| No early logging | You can't log a prayer before it starts, even from a notification | hooks/useSalahNow.ts |
+| Error handling | Shows a message when something fails, plus a crash screen with a try again button | hooks/useSalahNow.ts, components/ |
+| Delete your data | Erases everything and cancels all reminders, after you confirm | services/storage.ts, screens/SettingsScreen.tsx |
+| Packages | npm audit found 3 moderate warnings in minimatch, but that's only part of Expo's tools on my laptop, not the app on the phone | package.json |
 
-**Why there's no login:** In Week 2 I planned to use Firebase for login and cloud storage. I decided to keep everything on the phone instead. Without accounts, there are no passwords to protect and no personal religious data sitting on a server, which actually lowers the privacy risk for this kind of app. The tradeoff is that data doesn't sync between phones and is lost if the app is deleted.
+**Why there's no login:** In Week 2 I planned to use Firebase so people could make accounts. I decided to keep everything on the phone instead. Prayer history is personal, so not having it on a server is actually safer, and without accounts there are no passwords to protect. The downside is your data doesn't back up or move to a new phone.
 
-## 6. Tests
+## Tests
 
-Run `npm test`. There are 40 tests in two files:
+Run `npm test` to run all 40 tests. They're in 2 files:
 
-- `__tests__/logic.test.ts`: prayer times, method and Asr changes, next prayer rollover, blocking early logging, notification plans (count, timing, iOS limit, buttons), streaks, per-day goals, welcome back rules, validation, city formatting
-- `__tests__/services.test.ts`: storage save/load, corrupted and tampered data, safe keys, delete all data, and check-in button parsing (uses fake versions of the phone APIs)
+- **logic.test.ts** tests prayer times, changing methods, the next prayer after Isha, blocking early logging, notification timing, streaks, the welcome back message, and checking input
+- **services.test.ts** tests saving and loading, broken data, deleting data, and the check-in buttons. It uses fake versions of the phone features so it can run on a laptop.
